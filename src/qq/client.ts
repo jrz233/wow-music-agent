@@ -80,6 +80,7 @@ export interface QQRefreshResult {
   /**
    * 这次续期走到了哪一步，面板据此提示「自动续期还走不走得通」：
    * - `rotated`：换到了新 key；
+   * - `ready`：有续期材料，但还没到轮换时间，这一轮只做了探活；
    * - `invalid`：上游判定续期材料已失效，当前 key 到期后只能重新扫码；
    * - `rejected`：续期被上游暂时拒绝（限流 / 设备数 / 风控页），之后会重试；
    * - `none`：凭据里没有续期材料，从未尝试续期。
@@ -87,7 +88,7 @@ export interface QQRefreshResult {
   renewal: QQRenewal;
 }
 
-export type QQRenewal = "rotated" | "invalid" | "rejected" | "none";
+export type QQRenewal = "rotated" | "ready" | "invalid" | "rejected" | "none";
 
 /**
  * 距真实到期不到这个时间才去调续期接口。
@@ -341,9 +342,11 @@ export class QQClient {
         ? now >= rotateAt
         : expiresAt === 0 || expiresAt - REFRESH_AHEAD_SECONDS <= now;
     let refreshRejected = false;
-    let renewal: QQRenewal = "none";
     // App 扫码的登录响应不一定带 refresh_token；refresh_key 单独也能续期。
     const hasRefreshMaterial = refreshToken !== "" || refreshKey !== "";
+    // 有材料、只是还没到轮换时间时这一轮只探活。它必须和「根本没有材料」分开，
+    // 否则每次定时探活都会被上层当成「到期后只能重新扫码」写进面板。
+    let renewal: QQRenewal = hasRefreshMaterial ? "ready" : "none";
     if (hasRefreshMaterial && (force || nearExpiry)) {
       const openid = cookieValue(this.cookie, "openid");
       const accessToken = cookieValue(this.cookie, "access_token");

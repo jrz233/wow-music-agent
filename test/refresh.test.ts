@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentStore, PlatformCredentials, StoredPlatform } from "../src/agent/store";
 import type { Platform } from "../src/shared/types";
-import { nextRefreshAt, platformDue, refreshPlatformNow } from "../src/agent/refresh";
+import { nextRefreshAt, platformDue, refreshDue, refreshPlatformNow } from "../src/agent/refresh";
 import { redact, safeError } from "../src/agent/redact";
 
 function fakeStore(rows: Partial<Record<Platform, Partial<StoredPlatform>>>): AgentStore {
@@ -192,7 +192,7 @@ describe("refresh pipeline", () => {
       ...row,
     });
     const store = {
-      platform: () => plat(),
+      platform: (platform: Platform) => (platform === "qq" ? plat() : null),
       credentials: async (): Promise<{ accountId: string; credential: string }> => ({
         accountId: "456",
         credential: current,
@@ -277,6 +277,30 @@ describe("refresh pipeline", () => {
 
     expect(result.message).toBe("令牌已刷新");
     expect(memory.credential()).toContain("qm_keyst=NEW_KEY");
+  });
+
+  it("定时探活遇到还没到轮换时间的凭据：保留续期材料，不报「没有续期材料」", async () => {
+    stubFetch([
+      {
+        match: "fcg_get_profile_homepage",
+        body: JSON.stringify({ code: 0, data: { creator: { nick: "远未到期" } } }),
+      },
+    ]);
+    const memory = memoryStore(
+      qqCredential(
+        `musickeyCreateTime=${now}`,
+        "keyExpiresIn=259200",
+        "refresh_token=OLD_REFRESH",
+        "refresh_key=OLD_REFRESH_KEY",
+      ),
+    );
+
+    const { summary } = await refreshDue(memory.store, now);
+
+    expect(summary.refreshed).toContain("qq");
+    expect(memory.credential()).toContain("refresh_key=OLD_REFRESH_KEY");
+    // 这一轮只探活，续期材料还在，面板不能提示「到期后需要重新扫码」。
+    expect(memory.lastError()).toBe("");
   });
 
   it("没有续期材料的凭据：手动刷新会提示到期后需要重新扫码", async () => {

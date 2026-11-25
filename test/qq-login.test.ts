@@ -643,7 +643,8 @@ describe("QQ 续期", () => {
     const result = await client.refresh();
 
     expect(result?.nickname).toBe("远未到期");
-    expect(result?.renewal).toBe("none");
+    // 有续期材料、只是没到轮换时间：不能报成「没有材料」。
+    expect(result?.renewal).toBe("ready");
     // 30 分钟一次的定时任务不能每次都调续期接口。
     expect(seen.filter((item) => item.body.includes("music.login.LoginServer"))).toHaveLength(0);
     expect(result?.credential).toContain("refresh_token=OLD_REFRESH");

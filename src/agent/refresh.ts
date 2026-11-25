@@ -271,7 +271,8 @@ async function refreshOne(
   };
   await store.saveCredentials(platform, merged, now);
   // 续期材料已经用不上了：key 还在有效期内，但到期后没人能把它换新。提前写在
-  // 面板上，不要等 72 小时后探活回 1000 才发现。
+  // 面板上，不要等 72 小时后探活回 1000 才发现。`ready` 只是这一轮没到轮换
+  // 时间，续期链路是通的，不能提示。
   if (refreshed.renewal === "none" || refreshed.renewal === "invalid") {
     store.markPlatform(platform, now, {
       lastError:
