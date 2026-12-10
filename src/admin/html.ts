@@ -46,7 +46,7 @@ export function escapeHtml(value: string): string {
 /**
  * 登录页：只填 wow-server 地址。
  *
- * 没有本地密码——点「登录」会跳去 wow-server，用你已有的本站账号确认授权，再回到这里。
+ * 没有本地密码——点「登录」会跳去 wow-server，用你已有的本站用户确认授权，再回到这里。
  * `serverUrl` 是上次用过的地址，仅用于预填。
  */
 export function loginPage(nonce: string, message: string, serverUrl: string): string {
@@ -66,7 +66,7 @@ export function loginPage(nonce: string, message: string, serverUrl: string): st
         <button type="submit" class="primary">登录</button>
         ${error}
       </form>
-      <p class="muted small">登录会跳转到你的 wow-server，用本站账号确认授权后自动返回。
+      <p class="muted small">登录会跳转到你的 wow-server，用本站用户确认授权后自动返回。
       本 Agent 不保存任何平台账号或密码。</p>
     </main>
     <script nonce="${nonce}">
@@ -123,7 +123,7 @@ export function dashboardPage(options: {
     ? `<div class="card">
         <div class="row"><h2>已连接 wow-server</h2><span class="pill ok">已连接</span></div>
         <dl>
-          <dt>账号</dt><dd>${escapeHtml(paired.accountName || "（未命名）")}</dd>
+          <dt>用户</dt><dd>${escapeHtml(paired.accountName || "（未命名）")}</dd>
           <dt>服务端</dt><dd>${escapeHtml(paired.serverHost)}</dd>
           <dt>公钥指纹</dt><dd><code>${escapeHtml(paired.fingerprint)}</code></dd>
           <dt>连接时间</dt><dd>${formatTime(paired.pairedAt)}</dd>
@@ -136,7 +136,7 @@ export function dashboardPage(options: {
       </div>`
     : `<div class="card">
         <div class="row"><h2>连接 wow-server</h2><span class="pill">未连接</span></div>
-        <p>填入你的 wow-server 地址，用本站账号确认授权即可。</p>
+        <p>填入你的 wow-server 地址，用本站用户确认授权即可。</p>
         ${authorizeForm(csrf, "")}
       </div>`;
 

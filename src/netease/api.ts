@@ -13,9 +13,9 @@ import { NeteaseClient } from "./client";
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 200;
-/** 歌单详情单次最多返回的曲目数，与 `/v1` 协议的 trackLimit 上限一致。 */
-const MAX_TRACK_LIMIT = 1000;
-/** 曲目详情接口一次最多 200 个 id；并发取回，1000 首一轮就能发完。 */
+/** 歌单详情单次最多返回的曲目数：网易云单张歌单最多一万首。 */
+const MAX_TRACK_LIMIT = 10000;
+/** 曲目详情接口一次最多 200 个 id；一万首按 200 一批并发取回。 */
 const SONG_DETAIL_BATCH = 200;
 const SONG_DETAIL_CONCURRENCY = 5;
 /** Personal FM 一次只给几首，靠连问几轮凑队列。 */

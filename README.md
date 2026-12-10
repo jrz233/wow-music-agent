@@ -10,10 +10,10 @@ wow-server ── Ed25519 签名 ──▶ 你的 Agent ──▶ QQ 音乐 / �
           （没有令牌字段）
 ```
 
-- **零配置**：不需要任何 secret。管理页用你的 wow-server 账号 OAuth 登录，存储密钥、
+- **零配置**：不需要任何 secret。管理页用你的 wow-server 用户身份 OAuth 登录，存储密钥、
   会话与签名私钥在 Durable Object 内自动生成。
 - **只读**：不解析播放地址、不收藏、不改歌单。
-- **单用户**：一次部署服务一个 wow-server 账号；重新授权即替换。
+- **单用户**：一次部署服务一个 wow-server 用户；重新授权即替换。
 - **零前端依赖**：管理页服务端渲染，二维码内联，CSP 默认 `default-src 'none'`。
 
 ---
@@ -42,6 +42,7 @@ npx wrangler deploy
 部署输出会给出 `https://wow-music-agent.<你的子域>.workers.dev`，直接打开就是管理页。
 
 > **建议 Workers Paid。** 免费版每次请求只有 10ms CPU，扫码轮询与 weapi 加密可能超时；
+> 一万首的歌单还会用掉约 50 个子请求，正好撞上免费版的单次上限；
 > 免费版仍能运行，但失败率更高。Durable Object 需要 SQLite-backed class（配置已包含）。
 
 ### 自定义域名
@@ -56,10 +57,10 @@ wow-server 只接受 **https + 443 + 根路径** 的 Agent 地址，自定义域
 ### 1. 连接 wow-server
 
 管理页只填 wow-server 地址（填到域名），点「登录」后跳到 wow-server 的授权页，
-用你已有的站点账号确认授权，再自动回到 Agent。
+用你已有的 wow-server 用户确认授权，再自动回到 Agent。
 
 这是标准的 OAuth 授权码 + PKCE：Agent 不接触你的 wow-server 密码，也不需要复制配对码。
-同一台 Agent 再次登录时，账号、地址、公钥三者都匹配，wow-server 会自动放行。
+同一台 Agent 再次登录时，用户、地址、公钥三者都匹配，wow-server 会自动放行。
 
 地址必须满足 https、443、公网 DNS、只填到域名，且 wow-server 已配置
 `PUBLIC_BASE_URL`，否则会提示「Agent 地址不可用」。
@@ -100,7 +101,7 @@ wow-server 只接受 **https + 443 + 根路径** 的 Agent 地址，自定义域
 | `/v1/recommend/roam?platform=&mode=radar\|radio&limit=` | 漫游；`mode` 仅 QQ 有效 |
 
 统一响应 `{items, hasMore, nextOffset}`，歌单详情为 `{playlist}`。列表类 `limit` 上限 200；
-歌单详情的 `limit` 按曲目计，上限 1000，超过一页时 Agent 自行翻页取全。快照接口返回
+歌单详情的 `limit` 按曲目计，上限 10000（网易云单张歌单的上限），超过一页时 Agent 自行翻页取全。快照接口返回
 `{platforms:{qq:{playlists,favorites,details,error}, netease:{...}}}`，`ids` 最多 20 个，
 用于只补齐指定歌单的详情。
 
@@ -155,7 +156,7 @@ npx wrangler deploy --dry-run --outdir dist
 | --- | --- |
 | 登录页提示地址不可用 | 必须 https、443、公网 DNS、只填域名；确认 wow-server 已配置 `PUBLIC_BASE_URL` |
 | 授权后回到登录页 | state 已过期（超过 10 分钟）或被拒绝；重新点登录即可 |
-| 授权页提示「Agent 已被其他账号绑定」 | 这台 Agent 已归属另一个 wow-server 账号；先在原账号解绑 |
+| 授权页提示「已绑定到其他用户」 | 这台 Agent 已归属另一个 wow-server 用户；先在该用户「用户中心」解除绑定 |
 | 平台显示「登录已失效」 | 重新扫码；平台风控或改密都会让旧 Cookie 失效 |
 | 平台显示「降级」 | 网络抖动，Agent 会在 15 分钟后重试；可手动重新扫码 |
 | QQ 漫游为空 | 某些账号的雷达/猜你喜欢需要先在客户端使用过；换另一个模式试试 |

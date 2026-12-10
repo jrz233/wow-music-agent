@@ -14,7 +14,7 @@ wow-server 只能读取白名单内的歌单、收藏、每日推荐与漫游数
 
 | 角色 | 信任程度 | 能看到什么 |
 | --- | --- | --- |
-| 用户本人 | 完全信任 | wow-server 账号、平台扫码、wow-server 面板 |
+| 用户本人 | 完全信任 | wow-server 用户、平台扫码、wow-server 面板 |
 | Cloudflare | 基础设施信任 | Durable Object 存储（含 master key 与密文）、Worker 内存、日志 |
 | wow-server 运营者 | 有限信任 | 语义化音乐数据、平台昵称/头像 URL/平台用户 id；**没有令牌** |
 | QQ 音乐 / 网易云 | 外部服务 | 来自 Cloudflare 出口 IP 的只读请求；扫码登录会话 |
@@ -34,7 +34,7 @@ wow-server 只能读取白名单内的歌单、收藏、每日推荐与漫游数
 
 ### 1. 管理面
 
-- **没有本地密码。** 管理页的登录就是用 wow-server 账号完成一次 OAuth 授权：
+- **没有本地密码。** 管理页的登录就是用 wow-server 用户完成一次 OAuth 授权：
   wow-server 决定谁能登录，Agent 只负责发起与接收回跳。因此没有可被爆破的本地口令，
   也没有对应的锁定计数要维护。
 - **会话**：256-bit 随机 token，SQLite 只存 SHA-256；Cookie 为
@@ -56,7 +56,7 @@ wow-server 只能读取白名单内的歌单、收藏、每日推荐与漫游数
 ### 2. 绑定（OAuth 授权码 + PKCE）
 
 - 授权是标准的 OAuth 授权码流程，wow-server 是身份提供方：用户在 wow-server 页面上
-  用**自己的站点账号**确认，Agent 从不接触该账号的密码或会话。
+  用**自己的 wow-server 用户身份**确认，Agent 从不接触该用户的密码或会话。
 - Agent 每轮生成 256-bit 的 `state` 与 PKCE verifier（S256），10 分钟过期。
   verifier 用 master key 加密落库（AAD/salt `oauth-pkce`），从不进入浏览器 URL。
 - 回跳必须同时满足：`state` 常量时间相等、回调 origin 与登记值一致、授权码格式正确。
@@ -64,7 +64,7 @@ wow-server 只能读取白名单内的歌单、收藏、每日推荐与漫游数
 - 授权码由 wow-server 一次性消费，2 分钟过期，数据库只存哈希；换取时绑定
   `redirect_uri` 与 PKCE verifier。
 - **绑定不是自动发生的**：首次授权页会展示 Agent 名称、endpoint host 与公钥指纹
-  （SHA-256 前 16 字节的十六进制），必须由用户显式点击允许。只有「同一账号 + 同一
+  （SHA-256 前 16 字节的十六进制），必须由用户显式点击允许。只有「同一用户 + 同一
   地址 + 同一公钥」再次登录才自动通过。
 - 双方各自生成 Ed25519 密钥对；私钥用 master key 密封后落库。
 - Agent 对用户填写的 wow-server 地址只接受 `https://host[:port]`，禁止路径、query、
@@ -93,7 +93,7 @@ wow-server 只能读取白名单内的歌单、收藏、每日推荐与漫游数
 - master key 为 32 字节随机数，首次启动时生成并保存在 Durable Object SQLite。
 - 平台凭据使用 HKDF-SHA256（salt = AAD = `platform/<platform>/<userId>`，
   info = `wow-agent-storage-v1`）派生 AES-256-GCM 密钥，96-bit 随机 IV，
-  密文格式 `v1:<iv>:<ciphertext>`。AAD 防止把 A 账号的密文挪到 B 账号下解密。
+  密文格式 `v1:<iv>:<ciphertext>`。AAD 防止把 A 用户的密文挪到 B 用户下解密。
 - Agent 的 Ed25519 私钥同样用 AES-256-GCM 密封，AAD/salt 为 `agent-key`。
 - `/v1/*` 的响应只包含 `shared/types.ts` 定义的语义字段：id、标题、艺人、专辑、
   封面 URL、时长、曲序等。**不存在** token、cookie、播放地址、歌词或任意平台 URL
@@ -133,9 +133,9 @@ wow-server 只能读取白名单内的歌单、收藏、每日推荐与漫游数
    但无法保证账号不被限制。
 5. **出口 IP 共享**：请求从 Cloudflare 出口发出，可能与其它用户共享 IP；平台可能
    因此提高风控等级。
-6. **管理面的强度等于 wow-server 账号的强度。** Agent 自己没有第二因素；拿到
+6. **管理面的强度等于 wow-server 用户的强度。** Agent 自己没有第二因素；拿到
    wow-server 会话的人可以授权一台自己的 Agent，也可以撤销现有绑定。建议给
-   wow-server 账号开启它支持的全部登录保护，并在 Cloudflare Access 后额外加一层。
+   wow-server 用户开启它支持的全部登录保护，并在 Cloudflare Access 后额外加一层。
 7. **没有第三方安全审计。** 私有 API 的解析逻辑与平台实现可能包含未知缺陷。
 8. **可用性**：单例 Durable Object，没有多副本故障转移；Cloudflare 故障时 Agent
    不可用。wow-server 会在平台不可用时回退本地数据。

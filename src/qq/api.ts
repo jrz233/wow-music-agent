@@ -12,13 +12,13 @@ import { QQClient } from "./client";
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 200;
-/** 歌单详情单次最多返回的曲目数，与 `/v1` 协议的 trackLimit 上限一致。 */
-const MAX_TRACK_LIMIT = 1000;
-/** 翻页时的单页条数上限与并发：1000 首按 200 首一页就是 5 页。 */
+/** 歌单详情单次最多返回的曲目数：一万首按 200 首一页就是 50 页。 */
+const MAX_TRACK_LIMIT = 10000;
+/** 翻页时的单页条数上限与并发。 */
 const TRACK_PAGE_SIZE = 200;
 const TRACK_PAGE_CONCURRENCY = 3;
-/** 翻页次数上限：上游若把单页压得很小（异常返回），不至于打出一串请求。 */
-const TRACK_MAX_PAGES = 10;
+/** 翻页次数上限：上游若把单页压得很小（异常返回），不至于无限打请求。 */
+const TRACK_MAX_PAGES = 100;
 
 /**
  * 用户歌单 = 自建 + 收藏。

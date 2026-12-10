@@ -4,7 +4,7 @@
  * 设计目标：**用户不需要配置任何密钥**。
  *   - 首次启动生成 32 字节 master key，存在 DO 的 SQLite 里；
  *   - 平台会话（Cookie）用 HKDF-SHA256 派生出的 AES-256-GCM 密钥加密，AAD 绑定
- *     `platform + userId`，防止把 A 账号的密文挪到 B 账号下解出；
+ *     `platform + userId`，防止把 A 用户的密文挪到 B 用户下解出；
  *   - Agent 自己的 Ed25519 私钥用同一 master key 加密后落库。
  *
  * DO SQLite 本身由 Cloudflare 加密存储；这里再加一层，保证备份/调试导出里没有明文凭据。

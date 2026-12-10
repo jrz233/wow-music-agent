@@ -57,8 +57,8 @@ import { AGENT_COMMIT } from "../commit";
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 200;
-/** 歌单曲目上限：与 wow-server `/v1` 的 trackLimit 上限一致，大歌单要能一次取全。 */
-const MAX_TRACK_LIMIT = 1000;
+/** 歌单曲目上限：网易云单张歌单最多一万首，大歌单要能一次取全。 */
+const MAX_TRACK_LIMIT = 10000;
 const NONCE_RETENTION_SECONDS = 10 * 60;
 const MAX_REQUEST_BODY = 64 * 1024;
 /** 快照一次最多带多少张歌单的曲目：服务端按批补齐，避免一次调用打爆上游。 */

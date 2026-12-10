@@ -1,7 +1,7 @@
 /**
  * Worker 环境。
  *
- * **没有任何 secret**：管理页用 wow-server 账号 OAuth 登录，存储密钥、管理会话与
+ * **没有任何 secret**：管理页用 wow-server 用户 OAuth 登录，存储密钥、管理会话与
  * Agent 签名私钥都由 Durable Object 在首次启动时生成并落库。部署后直接打开
  * `/admin`，填 wow-server 地址即可。
  */

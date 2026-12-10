@@ -71,7 +71,8 @@ describe("QQ 歌单详情翻页", () => {
   it("limit 收敛到协议上限", () => {
     expect(clampTrackLimit(-1)).toBe(100);
     expect(clampTrackLimit(0)).toBe(100);
-    expect(clampTrackLimit(5000)).toBe(1000);
+    expect(clampTrackLimit(5000)).toBe(5000);
+    expect(clampTrackLimit(20000)).toBe(10000);
     expect(clampTrackLimit(250)).toBe(250);
   });
 });

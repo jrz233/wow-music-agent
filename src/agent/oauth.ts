@@ -6,7 +6,7 @@
  *
  *   1. Agent 生成本地 Ed25519 密钥对（私钥用 master key 封存）；
  *   2. `GET {server}/agent/v1/oauth/authorize?...` 带上自己的 origin、公钥、回调地址、
- *      一次性 state 与 PKCE challenge；wow-server 让用户在浏览器里用本站账号确认；
+ *      一次性 state 与 PKCE challenge；wow-server 让用户在浏览器里用本站用户确认；
  *   3. wow-server 回跳 `{endpoint}/oauth/callback?code=…&state=…`；
  *   4. Agent 校验 state，用 `code + verifier` 换回 `agentId` 与 **服务端公钥**，
  *      落库后绑定完成。
