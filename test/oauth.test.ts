@@ -71,10 +71,14 @@ afterEach(() => {
 describe("normalizeServerUrl", () => {
   it("accepts https and trims to the origin", () => {
     expect(normalizeServerUrl(" https://wow.example.com/ ")).toBe(SERVER);
-    expect(normalizeServerUrl("https://wow.example.com:8443")).toBe(
-      "https://wow.example.com:8443",
-    );
+    expect(normalizeServerUrl("https://wow.example.com:443")).toBe(SERVER);
     expect(normalizeServerUrl("http://localhost:3000")).toBe("http://localhost:3000");
+  });
+
+  it("rejects non-default ports and private literals", () => {
+    expect(() => normalizeServerUrl("https://wow.example.com:8443")).toThrow(/443/u);
+    expect(() => normalizeServerUrl("https://127.0.0.2")).toThrow(/公网域名/u);
+    expect(() => normalizeServerUrl("https://intranet.local")).toThrow(/公网域名/u);
   });
 
   it("rejects plain http, paths, userinfo and parameters", () => {

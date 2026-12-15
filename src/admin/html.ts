@@ -555,7 +555,7 @@ function chrome(active: string, csrf: string, authenticated: boolean): string {
         <a href="/admin" class="${active === "概览" ? "active" : ""}">概览</a>
       </nav>
       <form method="post" action="/admin/logout" class="logout" data-ajax data-busy="正在退出…">
-        <input type="hidden" name="_csrf" value="${csrf}">
+        <input type="hidden" name="_csrf" value="${escapeHtml(csrf)}">
         <button type="submit" class="link">退出</button>
       </form>`
     : "";

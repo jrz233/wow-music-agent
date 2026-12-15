@@ -170,11 +170,21 @@ async function mapLimit<T, R>(items: T[], limit: number, run: (item: T) => Promi
 export async function fetchFavorites(client: QQClient, limit = DEFAULT_LIMIT): Promise<AgentTrack[]> {
   const uin = client.uin;
   const created = await client.call("music.musicasset.PlaylistBaseRead", "GetPlaylistByUin", { uin });
-  const playlists = firstArray(created, ["v_playlist", "v_list"]).map(mapPlaylist);
-  const liked = playlists.find((item) => item.name.includes("我喜欢"));
-  if (!liked) {
+  const rawPlaylists = firstArray(created, ["v_playlist", "v_list"]);
+  // 「我喜欢」是 QQ 内部目录号 201 的固定歌单；优先按 dirId 识别，名称兜底用精确匹配，
+  // 避免用户自建一张包含「我喜欢」字样的歌单排在前面时被误选。
+  const rawLiked =
+    rawPlaylists.find((item) => integer(asRecord(item)?.dirId) === 201) ??
+    rawPlaylists.find((item) => {
+      const value = asRecord(item);
+      if (!value) return false;
+      const name = text(value.diss_name) || text(value.dirName) || text(value.name) || text(value.title);
+      return name === "我喜欢";
+    });
+  if (!rawLiked) {
     return [];
   }
+  const liked = mapPlaylist(rawLiked);
   const detail = await fetchPlaylistDetail(client, liked.id, limit);
   return detail.tracks;
 }

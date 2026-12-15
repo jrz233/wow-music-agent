@@ -50,6 +50,33 @@ export async function currentSession(
   };
 }
 
+/** 写请求的第一道门：会话 + 同源，必须在读取/解析请求体之前完成。 */
+export async function requireAdminSession(
+  request: Request,
+  store: AgentStore,
+  now = Math.floor(Date.now() / 1000),
+): Promise<AdminSession> {
+  const session = await currentSession(request, store, now);
+  if (!session) {
+    throw unauthorized("请先登录");
+  }
+  if (!sameOrigin(request)) {
+    throw forbidden("来源校验失败");
+  }
+  return session;
+}
+
+/** 写请求的第二道门：校验表单/头里的双提交 CSRF token。 */
+export async function verifyAdminCsrf(session: AdminSession, csrfToken: string): Promise<void> {
+  if (!/^[A-Za-z0-9_-]{32,64}$/u.test(csrfToken)) {
+    throw forbidden("CSRF 校验失败");
+  }
+  const hash = await sha256Hex(csrfToken);
+  if (!constantTimeEqual(hash, session.csrfHash)) {
+    throw forbidden("CSRF 校验失败");
+  }
+}
+
 /**
  * 校验会话 + 同源 + CSRF；用于所有写操作。
  * `csrfToken` 可以来自表单字段或 `X-CSRF-Token`。
@@ -60,20 +87,8 @@ export async function requireAdminWrite(
   csrfToken: string,
   now = Math.floor(Date.now() / 1000),
 ): Promise<AdminSession> {
-  const session = await currentSession(request, store, now);
-  if (!session) {
-    throw unauthorized("请先登录");
-  }
-  if (!sameOrigin(request)) {
-    throw forbidden("来源校验失败");
-  }
-  if (!/^[A-Za-z0-9_-]{32,64}$/u.test(csrfToken)) {
-    throw forbidden("CSRF 校验失败");
-  }
-  const hash = await sha256Hex(csrfToken);
-  if (!constantTimeEqual(hash, session.csrfHash)) {
-    throw forbidden("CSRF 校验失败");
-  }
+  const session = await requireAdminSession(request, store, now);
+  await verifyAdminCsrf(session, csrfToken);
   return session;
 }
 

@@ -19,13 +19,14 @@ import {
 } from "../agent/oauth";
 import {
   platformView,
-  nextRefreshAt,
+  logoutPlatform,
   refreshPlatformNow,
   storeLogin,
 } from "../agent/refresh";
 import { redact } from "../agent/redact";
 import type { AgentStore } from "../agent/store";
 import { AgentError, badRequest, forbidden } from "../shared/errors";
+import { PlatformNetworkError } from "../shared/http";
 import { beginNeteaseLogin, pollNeteaseLogin } from "../netease/auth";
 import { beginQQLogin, normalizeSessionID, pollQQLogin } from "../qq/auth";
 import { MobileLoginSessions } from "../qq/session";
@@ -34,9 +35,10 @@ import {
   csrfCookieValue,
   currentSession,
   logout,
-  requireAdminWrite,
+  requireAdminSession,
   sameOrigin,
   startSession,
+  verifyAdminCsrf,
 } from "./auth";
 import {
   dashboardPage,
@@ -69,12 +71,22 @@ export function createAdminApp(
   });
 
   // 未登录时唯一能 POST 的入口：不校验 CSRF（还没有会话），只校验同源。
+  // 已绑定时只允许重新登录到现有 wow-server；更换地址必须走已认证的 /admin/connect。
   app.post("/admin/login", async (c) => {
-    const form = await c.req.parseBody();
-    const serverUrl = formString(form, "serverUrl");
+    let serverUrl = "";
     try {
       if (!sameOrigin(c.req.raw)) {
         throw forbidden("来源校验失败");
+      }
+      const form = await readAdminForm(c);
+      serverUrl = formString(form, "serverUrl");
+      const existing = store.agent();
+      if (existing) {
+        const requested = normalizeServerUrl(serverUrl);
+        const bound = normalizeServerUrl(existing.serverUrl);
+        if (requested !== bound) {
+          throw forbidden("已绑定 wow-server；更换地址请先登录管理页");
+        }
       }
       return await renderAuthorize(c, store, identity, serverUrl, formString(form, "agentName"));
     } catch (error) {
@@ -129,8 +141,7 @@ export function createAdminApp(
   });
 
   app.post("/admin/logout", async (c) => {
-    const form = await c.req.parseBody();
-    await requireAdminWrite(c.req.raw, store, formString(form, "_csrf"));
+    await readAdminWrite(c, store);
     const cookies = await logout(c.req.raw, store);
     return redirect("/admin/login", cookies);
   });
@@ -145,8 +156,7 @@ export function createAdminApp(
 
   // 已登录后更换 / 重新连接 wow-server。与登录页一样落到中转页。
   app.post("/admin/connect", async (c) => {
-    const form = await c.req.parseBody();
-    await requireAdminWrite(c.req.raw, store, formString(form, "_csrf"));
+    const form = await readAdminWrite(c, store);
     try {
       return await renderAuthorize(
         c,
@@ -176,6 +186,9 @@ export function createAdminApp(
     if (guard instanceof Response) {
       return json({ message: "登录已过期，请刷新页面" }, 401);
     }
+    if (!sameOrigin(c.req.raw)) {
+      return json({ message: "来源校验失败" }, 403);
+    }
     const platform = c.req.param("platform");
     if (platform !== "qq" && platform !== "netease") {
       return json({ message: "平台无效" }, 400);
@@ -204,6 +217,9 @@ export function createAdminApp(
     const guard = await pageSession(c, store);
     if (guard instanceof Response) {
       return json({ state: "error", message: "登录已过期" }, 401);
+    }
+    if (!sameOrigin(c.req.raw)) {
+      return json({ message: "来源校验失败" }, 403);
     }
     const qr = store.qr("qq");
     const qrcodeID = qr ? normalizeSessionID(qr.key) : "";
@@ -245,6 +261,9 @@ export function createAdminApp(
     if (guard instanceof Response) {
       return json({ state: "error", message: "登录已过期" }, 401);
     }
+    if (!sameOrigin(c.req.raw)) {
+      return json({ message: "来源校验失败" }, 403);
+    }
     const qr = store.qr("netease");
     if (!qr || qr.createdAt < now() - 10 * 60) {
       store.clearQR("netease");
@@ -264,6 +283,10 @@ export function createAdminApp(
     } catch (error) {
       const message = publicMessage(error);
       console.error("netease login poll failed", { message, detail: redact(error) });
+      // 瞬时网络/上游 5xx/风控页不应中断扫码：二维码仍在有效期内就继续轮询。
+      if (error instanceof PlatformNetworkError || (error instanceof AgentError && error.status >= 500)) {
+        return json({ state: "waiting" });
+      }
       return json({ state: "error", message }, 502);
     }
   });
@@ -271,8 +294,7 @@ export function createAdminApp(
   // 手动续期一次。令牌本来就有 alarm 自动刷新，这里只是让用户能立刻确认
   // 「令牌还有没有效」，失败原因也走同一条消息回显。
   app.post("/admin/api/platform/:platform/refresh", async (c) => {
-    const form = await c.req.parseBody();
-    await requireAdminWrite(c.req.raw, store, formString(form, "_csrf"));
+    await readAdminWrite(c, store);
     const platform = c.req.param("platform");
     if (platform !== "qq" && platform !== "netease") {
       throw badRequest("平台无效");
@@ -283,21 +305,18 @@ export function createAdminApp(
   });
 
   app.post("/admin/api/platform/:platform/logout", async (c) => {
-    const form = await c.req.parseBody();
-    await requireAdminWrite(c.req.raw, store, formString(form, "_csrf"));
+    await readAdminWrite(c, store);
     const platform = c.req.param("platform");
     if (platform !== "qq" && platform !== "netease") {
       throw badRequest("平台无效");
     }
-    store.clearPlatform(platform);
-    store.clearQR(platform);
-    await scheduleRefresh(nextRefreshAt(store));
+    const nextAt = await logoutPlatform(store, platform);
+    await scheduleRefresh(nextAt);
     return redirect("/admin?message=" + encodeURIComponent("已退出平台登录"));
   });
 
   app.post("/admin/unpair", async (c) => {
-    const form = await c.req.parseBody();
-    await requireAdminWrite(c.req.raw, store, formString(form, "_csrf"));
+    await readAdminWrite(c, store);
     let message = "已解除绑定";
     try {
       await unpair(store, identity);
@@ -449,6 +468,79 @@ function simpleError(status: number, message: string): Response {
 function formString(form: Record<string, string | File>, key: string): string {
   const value = form[key];
   return typeof value === "string" ? value : "";
+}
+
+const ADMIN_FORM_LIMIT = 64 * 1024;
+
+async function readLimitedBody(request: Request, limit: number): Promise<Uint8Array> {
+  const declared = Number.parseInt(request.headers.get("Content-Length") ?? "0", 10);
+  if (Number.isFinite(declared) && declared > limit) {
+    throw new AgentError(413, "请求体过大");
+  }
+  if (!request.body) {
+    return new Uint8Array();
+  }
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) {
+        throw new AgentError(413, "请求体过大");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      // 流已结束或被中止，忽略。
+    }
+  }
+  const output = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return output;
+}
+
+async function readAdminForm(c: Context): Promise<Record<string, string | File>> {
+  const raw = await readLimitedBody(c.req.raw, ADMIN_FORM_LIMIT);
+  if (raw.byteLength === 0) {
+    return {};
+  }
+  const contentType = c.req.raw.headers.get("Content-Type") ?? "";
+  const mediaType = (contentType.split(";")[0] ?? "").trim().toLowerCase();
+  if (mediaType === "" || mediaType === "application/x-www-form-urlencoded") {
+    const params = new URLSearchParams(new TextDecoder().decode(raw));
+    const form: Record<string, string | File> = {};
+    for (const [key, value] of params) {
+      if (!(key in form)) form[key] = value;
+    }
+    return form;
+  }
+  const formData = await new Response(raw, { headers: { "Content-Type": contentType } }).formData();
+  const form: Record<string, string | File> = {};
+  formData.forEach((value, key) => {
+    if (!(key in form)) form[key] = value as string | File;
+  });
+  return form;
+}
+
+/**
+ * 写操作的统一入口：先校验会话/同源，再限长读取并解析表单，最后校验 CSRF。
+ * 顺序不能反：未认证请求不该有分配大请求体的机会。
+ */
+async function readAdminWrite(c: Context, store: AgentStore): Promise<Record<string, string | File>> {
+  const session = await requireAdminSession(c.req.raw, store);
+  const form = await readAdminForm(c);
+  await verifyAdminCsrf(session, formString(form, "_csrf"));
+  return form;
 }
 
 /**

@@ -285,15 +285,30 @@ async function refreshOne(
 }
 
 /** 登录成功后的统一入口：落库并返回下一次刷新时间。 */
-export async function storeLogin(
+export function storeLogin(
   store: AgentStore,
   platform: Platform,
   credentials: PlatformCredentials,
   now = Math.floor(Date.now() / 1000),
 ): Promise<number | null> {
-  await store.saveCredentials(platform, credentials, now);
-  store.clearQR(platform);
-  return nextRefreshAt(store, now);
+  return serializedRefresh(async () => {
+    await store.saveCredentials(platform, credentials, now);
+    store.clearQR(platform);
+    return nextRefreshAt(store, now);
+  });
+}
+
+/** 退出平台登录；与在途刷新/扫码登录串行，避免旧刷新结果把凭据写回。 */
+export function logoutPlatform(
+  store: AgentStore,
+  platform: Platform,
+  now = Math.floor(Date.now() / 1000),
+): Promise<number | null> {
+  return serializedRefresh(async () => {
+    store.clearPlatform(platform);
+    store.clearQR(platform);
+    return nextRefreshAt(store, now);
+  });
 }
 
 /** 用已保存凭据构造平台客户端；未登录返回 null。 */

@@ -18,6 +18,7 @@ import {
   parseCookies,
   PlatformNetworkError,
   platformFetch,
+  readResponseText,
   serializeCookies,
 } from "../shared/http";
 import { unavailable } from "../shared/errors";
@@ -155,7 +156,7 @@ export class QQClient {
     }
     const image = text(data.qrcode);
     const qrcodeID = text(data.qrcodeID);
-    if (!qrcodeID || !/^data:image\//u.test(image)) {
+    if (!qrcodeID || !/^data:image\//u.test(image) || image.length > 1_000_000) {
       throw unavailable("QQ 音乐二维码获取失败");
     }
     // 设备身份要跟着二维码会话走：轮询与最终凭据必须复用同一套 OpenUDID/aid。
@@ -855,7 +856,7 @@ function avatarFor(uin: string): string {
 }
 
 async function jsonOf(response: Response): Promise<Record<string, unknown>> {
-  const text = await response.text();
+  const text = await readResponseText(response);
   try {
     return JSON.parse(text) as Record<string, unknown>;
   } catch {

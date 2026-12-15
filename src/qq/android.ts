@@ -25,7 +25,7 @@ import {
 } from "node:crypto";
 
 import { unavailable } from "../shared/errors";
-import { cookieValue, platformFetch, setCookies } from "../shared/http";
+import { cookieValue, platformFetch, readResponseText, setCookies } from "../shared/http";
 
 const MUSICU = "https://u.y.qq.com/cgi-bin/musicu.fcg";
 const QIMEI_URL = "https://api.tencentmusic.com/tme/trpc/proxy";
@@ -541,7 +541,7 @@ async function requestQimei(device: QQDevice): Promise<{ q16: string; q36: strin
   if (!response.ok) {
     throw unavailable(`QQ 设备标识请求失败 (HTTP ${response.status})`);
   }
-  const outer = (await response.json()) as { data?: unknown };
+  const outer = JSON.parse(await readResponseText(response)) as { data?: unknown };
   const result = (typeof outer?.data === "string" ? JSON.parse(outer.data) : outer?.data) as {
     data?: { q16?: unknown; q36?: unknown };
   } | null;
@@ -557,7 +557,7 @@ function sameLocalDay(timestamp: number): boolean {
 }
 
 async function jsonOf(response: Response): Promise<Record<string, unknown>> {
-  const raw = await response.text();
+  const raw = await readResponseText(response);
   try {
     return JSON.parse(raw) as Record<string, unknown>;
   } catch {

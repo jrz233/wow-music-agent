@@ -6,6 +6,7 @@
  */
 
 import type { PlatformCredentials } from "../agent/store";
+import { AgentError } from "../shared/errors";
 import { PlatformNetworkError } from "../shared/http";
 import type { QRState } from "./client";
 import { NeteaseClient } from "./client";
@@ -54,27 +55,35 @@ export async function pollNeteaseLogin(key: string, cookie: string): Promise<Net
   return { state: result.state, cookie: result.cookie };
 }
 
-/** 用已保存的 Cookie 探活并刷新。返回新的凭据或 null（已登出）。 */
+/** 用已保存的 Cookie 探活并刷新。返回新的凭据或 null（明确已登出）。 */
 export async function refreshNetease(cookie: string): Promise<PlatformCredentials | null> {
   const client = new NeteaseClient(cookie);
-  try {
-    const ok = await client.refresh();
-    if (!ok) {
-      return null;
-    }
-    // 刷新成功就说明会话还在；读账号信息失败只影响昵称显示，不该把用户踢下线。
-    const account = await client.account().catch(() => null);
-    return {
-      accountId: account?.userId ?? "",
-      nickname: account?.nickname ?? "",
-      avatarUrl: account?.avatarUrl ?? "",
-      credential: client.cookie,
-      expiresAt: Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60,
-    };
-  } catch (error) {
-    if (error instanceof PlatformNetworkError) {
+  // 网络/HTTP/解密/解析错误直接向上抛：上层据此标记 degraded，不能把一次
+  // 上游 5xx 或风控页当成用户退出登录并清空仍可能有效的凭据。
+  const ok = await client.refresh();
+  let account: { userId: string; nickname: string; avatarUrl: string } | null = null;
+  if (!ok) {
+    // 刷新返回非 200 可能是临时限流/风控；用账号接口确认会话是否真的失效。
+    try {
+      account = await client.account();
+    } catch (error) {
+      if (error instanceof PlatformNetworkError) {
+        throw error;
+      }
+      if (error instanceof AgentError && error.publicMessage === "网易云登录状态无效") {
+        return null;
+      }
       throw error;
     }
-    return null;
+  } else {
+    // 刷新成功就说明会话还在；读账号信息失败只影响昵称显示，不该把用户踢下线。
+    account = await client.account().catch(() => null);
   }
+  return {
+    accountId: account?.userId ?? "",
+    nickname: account?.nickname ?? "",
+    avatarUrl: account?.avatarUrl ?? "",
+    credential: client.cookie,
+    expiresAt: Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60,
+  };
 }

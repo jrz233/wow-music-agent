@@ -13,7 +13,7 @@
  *  - 两种接口都要装成「客户端 / 浏览器」，否则风控会挡。
  */
 
-import { mergeCookies, parseCookies, platformFetch, withCookie } from "../shared/http";
+import { mergeCookies, parseCookies, platformFetch, readResponseBytes, readResponseText, withCookie } from "../shared/http";
 import { unavailable } from "../shared/errors";
 import { checkToken } from "./checktoken";
 import { eapiDecrypt, eapiParams, eapiPath, weapi } from "./crypto";
@@ -149,7 +149,7 @@ export class NeteaseClient {
     if (!response.ok) {
       throw unavailable(`网易云返回 HTTP ${response.status}`);
     }
-    return parseEapiBody(new Uint8Array(await response.arrayBuffer()));
+    return parseEapiBody(await readResponseBytes(response));
   }
 
   /** weapi 请求：网页版接口（账号信息、Personal FM）。 */
@@ -186,7 +186,7 @@ export class NeteaseClient {
     if (!response.ok) {
       throw unavailable(`网易云返回 HTTP ${response.status}`);
     }
-    const text = await response.text();
+    const text = await readResponseText(response);
     try {
       return JSON.parse(text) as Record<string, unknown>;
     } catch {

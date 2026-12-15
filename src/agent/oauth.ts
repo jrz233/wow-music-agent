@@ -43,7 +43,7 @@ import {
   tooMany,
   unavailable,
 } from "../shared/errors";
-import { platformFetch } from "../shared/http";
+import { platformFetch, readResponseBytes } from "../shared/http";
 
 const OAUTH_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 64 * 1024;
@@ -88,6 +88,28 @@ export async function loadIdentity(store: AgentStore): Promise<AgentIdentity> {
   return identityFrom(publicKey, sealed, master);
 }
 
+/**
+ * 重新生成本 Agent 的长期签名密钥并原地更新 identity 对象。
+ *
+ * 管理页与 `/v1` 的闭包共享同一个 identity 引用；解除绑定时轮换后，下一次
+ * OAuth 授权会带出新公钥，旧私钥不再被 wow-server 信任。
+ */
+export async function rotateAgentKeys(store: AgentStore, identity: AgentIdentity): Promise<void> {
+  const generated = await generateSigningKey();
+  const publicKey = base64UrlEncode(generated.publicKey);
+  const sealed = await seal(
+    store.masterKey(),
+    base64UrlEncode(generated.privateKeyPkcs8),
+    "agent-key",
+    "agent-key",
+  );
+  store.saveAgentKeys(publicKey, sealed);
+  identity.publicKey = publicKey;
+  identity.publicKeyRaw = generated.publicKey;
+  identity.privateKey = await importPrivateKey(generated.privateKeyPkcs8);
+  identity.fingerprint = await keyFingerprint(generated.publicKey);
+}
+
 async function identityFrom(
   publicKey: string,
   privateKeySealed: string,
@@ -105,6 +127,13 @@ async function identityFrom(
   };
 }
 
+function isIPLiteralHostname(hostname: string): boolean {
+  if (hostname.startsWith("[") && hostname.endsWith("]")) {
+    return true;
+  }
+  return /^\d{1,3}(?:\.\d{1,3}){3}$/u.test(hostname);
+}
+
 /** 把用户填的地址收敛成 `https://host[:port]`；不接受路径、query、userinfo。 */
 export function normalizeServerUrl(raw: string): string {
   const trimmed = raw.trim();
@@ -117,10 +146,12 @@ export function normalizeServerUrl(raw: string): string {
   } catch {
     throw badRequest("wow-server 地址无效");
   }
+  const hostname = parsed.hostname.toLowerCase().replace(/\.$/u, "");
   const local =
-    parsed.hostname === "localhost" ||
-    parsed.hostname === "127.0.0.1" ||
-    parsed.hostname === "[::1]";
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "[::1]" ||
+    hostname === "::1";
   if (parsed.protocol !== "https:" && !(local && parsed.protocol === "http:")) {
     throw badRequest("wow-server 地址必须是 https");
   }
@@ -129,6 +160,19 @@ export function normalizeServerUrl(raw: string): string {
   }
   if (parsed.pathname !== "/" && parsed.pathname !== "") {
     throw badRequest("wow-server 地址只填到域名");
+  }
+  if (!local && parsed.port !== "" && parsed.port !== "443") {
+    throw badRequest("wow-server 地址只允许默认 443 端口");
+  }
+  if (!local) {
+    if (
+      isIPLiteralHostname(hostname) ||
+      hostname.endsWith(".local") ||
+      hostname.endsWith(".internal") ||
+      hostname.endsWith(".localhost")
+    ) {
+      throw badRequest("wow-server 地址必须是公网域名");
+    }
   }
   return parsed.origin;
 }
@@ -213,6 +257,15 @@ export async function completeOAuth(
     store.clearOAuth();
     throw forbidden("回调地址不匹配，请重新登录");
   }
+  const existingAgent = store.agent();
+  if (existingAgent) {
+    const pendingServer = normalizeServerUrl(pending.serverUrl);
+    const boundServer = normalizeServerUrl(existingAgent.serverUrl);
+    if (pendingServer !== boundServer) {
+      store.clearOAuth();
+      throw forbidden("已绑定 wow-server 的登录请在管理页重新连接");
+    }
+  }
   if (!/^[A-Za-z0-9_-]{43}$/u.test(code)) {
     store.clearOAuth();
     throw badRequest("授权码无效，请重新登录");
@@ -263,22 +316,26 @@ export async function completeOAuth(
   return record;
 }
 
-/** 主动通知服务端解除绑定；本地记录无论如何都会清除。 */
+/** 主动通知服务端解除绑定；本地记录无论如何都会清除，并轮换 Agent 签名密钥。 */
 export async function unpair(store: AgentStore, identity: AgentIdentity): Promise<void> {
   const agent = store.agent();
   store.clearAgent();
   store.clearOAuth();
-  if (!agent) {
-    return;
+  let response: Response | null = null;
+  try {
+    if (agent) {
+      response = await signedFetch(
+        identity,
+        `${agent.serverUrl}/agent/v1/unpair`,
+        "POST",
+        "/agent/v1/unpair",
+        "",
+        new Headers({ [HEADER_AGENT_ID]: agent.agentId }),
+      ).catch(() => null);
+    }
+  } finally {
+    await rotateAgentKeys(store, identity);
   }
-  const response = await signedFetch(
-    identity,
-    `${agent.serverUrl}/agent/v1/unpair`,
-    "POST",
-    "/agent/v1/unpair",
-    "",
-    new Headers({ [HEADER_AGENT_ID]: agent.agentId }),
-  ).catch(() => null);
   if (response && response.status >= 500) {
     throw unavailable("本地已解除绑定，但 wow-server 未确认");
   }
@@ -351,12 +408,17 @@ async function outboundFetch(url: string, init: RequestInit): Promise<Response> 
 }
 
 async function readJSON(response: Response): Promise<Record<string, unknown>> {
-  const buffer = await response.arrayBuffer();
-  if (buffer.byteLength > MAX_RESPONSE_BYTES) {
-    throw unavailable("wow-server 响应过大");
+  let bytes: Uint8Array;
+  try {
+    bytes = await readResponseBytes(response, MAX_RESPONSE_BYTES, "wow-server 响应过大");
+  } catch (error) {
+    if (error instanceof AgentError) {
+      throw error;
+    }
+    throw unavailable("无法读取 wow-server 响应");
   }
   try {
-    return JSON.parse(new TextDecoder().decode(buffer)) as Record<string, unknown>;
+    return JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
   } catch {
     throw unavailable("wow-server 返回的不是 JSON");
   }

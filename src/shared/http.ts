@@ -49,12 +49,74 @@ export async function platformFetch(url: string, options: FetchOptions = {}): Pr
   return response;
 }
 
+/** 平台响应体默认上限：大歌单快照可能到十几 MB，普通接口远小于此。 */
+export const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+
+/**
+ * 流式读取响应体并限制字节数：不可信上游返回超大响应时在读取阶段就中止，
+ * 不把整包读进 DO 内存；上限检查必须先于解析，不能先 arrayBuffer() 再判断。
+ */
+export async function readResponseBytes(
+  response: Response,
+  maxBytes = DEFAULT_MAX_RESPONSE_BYTES,
+  tooLargeMessage = "平台响应过大",
+): Promise<Uint8Array> {
+  const declared = Number.parseInt(response.headers.get("content-length") ?? "0", 10);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    try {
+      await response.body?.cancel();
+    } catch {
+      // 连接已关闭/不可取消都无所谓，调用方直接收到错误。
+    }
+    throw unavailable(tooLargeMessage);
+  }
+  if (!response.body) {
+    return new Uint8Array();
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        throw unavailable(tooLargeMessage);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      // 流已结束或被中止，忽略。
+    }
+  }
+  const output = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return output;
+}
+
+export async function readResponseText(
+  response: Response,
+  maxBytes = DEFAULT_MAX_RESPONSE_BYTES,
+  tooLargeMessage = "平台响应过大",
+): Promise<string> {
+  const bytes = await readResponseBytes(response, maxBytes, tooLargeMessage);
+  return new TextDecoder().decode(bytes);
+}
+
 export async function fetchJSON<T>(url: string, options: FetchOptions = {}): Promise<T> {
   const response = await platformFetch(url, {
     ...options,
     headers: { Accept: "application/json", ...options.headers },
   });
-  const text = await response.text();
+  const text = await readResponseText(response);
   if (!response.ok) {
     throw unavailable(`平台返回 HTTP ${response.status}`);
   }

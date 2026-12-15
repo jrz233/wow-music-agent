@@ -386,7 +386,12 @@ export class MobileQRSocket {
       return;
     }
     this.closed = true;
-    this.waiting = null;
+    if (this.waiting) {
+      clearTimeout(this.waiting.timer);
+      const pending = this.waiting;
+      this.waiting = null;
+      pending.resolve(null);
+    }
     this.clearLoginTimer();
     this.clearPingTimer();
     try {
